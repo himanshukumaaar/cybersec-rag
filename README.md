@@ -221,32 +221,32 @@ All 19 tests cover ingestion (loaders, chunker, file utils), retrieval (vector s
 cybersec-rag/
 ├── src/
 │   ├── ingestion/
-│   │   ├── loader.py       # PDF / MD / TXT / DOCX document loaders
-│   │   ├── chunker.py      # LlamaIndex SentenceSplitter chunking
-│   │   └── embedder.py     # OpenAI / HuggingFace embedding
+│   │   ├── loader.py       
+│   │   ├── chunker.py      
+│   │   └── embedder.py     
 │   ├── retrieval/
-│   │   ├── vector_store.py # ChromaDB persistent store
-│   │   └── query_engine.py # Orchestrates search + LLM call
+│   │   ├── vector_store.py 
+│   │   └── query_engine.py 
 │   ├── llm/
 │   │   ├── claude_client.py
 │   │   ├── openai_client.py
 │   │   └── prompt_builder.py
 │   ├── interface/
-│   │   ├── cli.py          # Rich interactive chat loop
-│   │   └── web_ui.py       # Gradio web interface
+│   │   ├── cli.py          
+│   │   └── web_ui.py       
 │   └── utils/
-│       ├── logger.py       # loguru configuration
-│       └── file_utils.py   # validation, metadata, directory scanning
+│       ├── logger.py       
+│       └── file_utils.py   
 ├── tests/
 │   ├── test_ingestion.py
 │   ├── test_retrieval.py
 │   └── test_query_engine.py
-├── documents/              # drop your files here
-├── chroma_db/              # auto-created, never committed
-├── logs/                   # rotating log files
-├── main.py                 # entry point
-├── ingest.py               # standalone ingestion CLI
-├── config.py               # all constants and env loading
+├── documents/              
+├── chroma_db/              
+├── logs/                   
+├── main.py                 
+├── ingest.py               
+├── config.py               
 ├── requirements.txt
 ├── Dockerfile
 ├── docker-compose.yml
