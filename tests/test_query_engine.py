@@ -1,7 +1,3 @@
-"""
-Query engine test suite: unit tests with mocked LLM clients.
-"""
-
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -12,7 +8,6 @@ from src.retrieval.vector_store import RetrievalResult
 
 @pytest.fixture()
 def mock_retrieval_results() -> list[RetrievalResult]:
-    """Return a pair of mock RetrievalResult objects."""
     return [
         RetrievalResult(
             text="Kerberos uses tickets for authentication across a network.",
@@ -39,26 +34,22 @@ def mock_retrieval_results() -> list[RetrievalResult]:
 
 @pytest.fixture()
 def mock_engine(mock_retrieval_results):
-    """Create a QueryEngine with mocked VectorStore and LLM client."""
     with patch("src.retrieval.query_engine.VectorStore") as MockVS, \
          patch("src.retrieval.query_engine.QueryEngine._build_llm_client") as mock_build:
 
-        mock_vs_instance = MagicMock()
-        mock_vs_instance.similarity_search.return_value = mock_retrieval_results
-        mock_vs_instance.get_collection_stats.return_value = {
+        mock_vs = MagicMock()
+        mock_vs.similarity_search.return_value = mock_retrieval_results
+        mock_vs.get_collection_stats.return_value = {
             "collection_name": "test",
             "db_path": "./chroma_db",
             "total_chunks": 10,
             "unique_sources": 2,
         }
-        MockVS.return_value = mock_vs_instance
+        MockVS.return_value = mock_vs
 
         mock_llm = MagicMock()
         mock_llm.ask.return_value = LLMResponse(
-            answer=(
-                "Kerberos is an authentication protocol that uses tickets.\n\n"
-                "Sources:\n- SecPlus.pdf, Page 5"
-            ),
+            answer="Kerberos is an authentication protocol that uses tickets.\n\nSources:\n- SecPlus.pdf, Page 5",
             model="claude-sonnet-4-6",
             tokens_used=150,
             retrieved_chunks=mock_retrieval_results,
@@ -68,18 +59,14 @@ def mock_engine(mock_retrieval_results):
 
         from src.retrieval.query_engine import QueryEngine
         engine = QueryEngine(provider="claude")
-        engine._vector_store = mock_vs_instance
+        engine._vector_store = mock_vs
         engine._llm = mock_llm
         yield engine
-
-
-# ── Tests ──────────────────────────────────────────────────────────────────────
 
 
 class TestQueryEngine:
     def test_query_returns_answer_with_sources(self, mock_engine) -> None:
         result = mock_engine.query("How does Kerberos work?")
-
         assert result.answer
         assert "Kerberos" in result.answer
         assert isinstance(result.sources, list)
@@ -103,18 +90,11 @@ class TestQueryEngine:
             from src.retrieval.query_engine import QueryEngine, _NO_RESULTS_MESSAGE
             engine = QueryEngine(provider="claude")
             engine._vector_store = mock_vs
-
             result = engine.query("What is a zero-day exploit?")
             assert _NO_RESULTS_MESSAGE in result.answer
 
-    def test_format_sources_deduplicates_by_filename(
-        self, mock_engine, mock_retrieval_results
-    ) -> None:
-        # Both results share the same source_file but different pages
+    def test_format_sources_deduplicates_by_filename(self, mock_engine, mock_retrieval_results) -> None:
         sources = mock_engine.format_sources(mock_retrieval_results)
-        filenames = [s["filename"] for s in sources]
-
-        # Should deduplicate by (filename, location) — two different pages = two entries
         assert all(s["filename"] == "SecPlus.pdf" for s in sources)
         assert len(sources) <= len(mock_retrieval_results)
 

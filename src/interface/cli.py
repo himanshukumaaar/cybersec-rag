@@ -1,8 +1,3 @@
-"""
-CLI interface: Rich-powered interactive chat loop for the cybersecurity RAG.
-Start with `python main.py` (no arguments).
-"""
-
 import sys
 import time
 
@@ -26,28 +21,24 @@ _BANNER = """
 """
 
 _HELP_TEXT = """
-[bold cyan]Available commands:[/bold cyan]
+[bold cyan]Commands:[/bold cyan]
   /sources   — list all ingested documents
   /stats     — show collection statistics
-  /clear     — clear the terminal
-  /provider  [claude|openai] — switch LLM provider
-  /help      — show this help
+  /clear     — clear the screen
+  /provider  [claude|openai] — switch LLM
+  /help      — this screen
   /quit      — exit
-
-[dim]Or just type a question and press Enter.[/dim]
 """
 
 
 def run_cli() -> None:
-    """Start the interactive CLI chat session."""
     console.print(f"[bold green]{_BANNER}[/bold green]")
 
-    # Initialise query engine — this connects to ChromaDB and builds the LLM client
     try:
         from src.retrieval.query_engine import QueryEngine
         engine = QueryEngine()
     except Exception as exc:
-        console.print(f"[bold red]Failed to initialise:[/bold red] {exc}")
+        console.print(f"[bold red]Failed to start:[/bold red] {exc}")
         sys.exit(1)
 
     stats = engine._vector_store.get_collection_stats()
@@ -57,8 +48,8 @@ def run_cli() -> None:
             f"Chunks: [green]{stats['total_chunks']}[/green]  |  "
             f"Sources: [green]{stats['unique_sources']}[/green]  |  "
             f"Provider: [yellow]{engine._provider.upper()}[/yellow]\n\n"
-            f"Type /help for commands or start asking questions.",
-            title="[bold]CyberSec RAG — Ready[/bold]",
+            f"Type /help for commands.",
+            title="[bold]CyberSec RAG[/bold]",
             border_style="blue",
         )
     )
@@ -73,12 +64,10 @@ def run_cli() -> None:
         if not user_input:
             continue
 
-        # ── Commands ────────────────────────────────────────────────────────
         if user_input.startswith("/"):
             _handle_command(user_input, engine)
             continue
 
-        # ── Query ───────────────────────────────────────────────────────────
         start = time.perf_counter()
         answer_text = ""
 
@@ -88,12 +77,10 @@ def run_cli() -> None:
                 answer_text += token
                 live.update(Markdown(answer_text))
 
-        elapsed = time.perf_counter() - start
-        console.print(f"\n[dim]Response time: {elapsed:.2f}s[/dim]")
+        console.print(f"\n[dim]{time.perf_counter() - start:.2f}s[/dim]")
 
 
-def _handle_command(cmd: str, engine: "QueryEngine") -> None:  # type: ignore[name-defined]  # noqa: F821
-    """Dispatch a /command entered by the user."""
+def _handle_command(cmd: str, engine) -> None:
     parts = cmd.split(maxsplit=1)
     verb = parts[0].lower()
     arg = parts[1].strip() if len(parts) > 1 else ""
@@ -130,7 +117,7 @@ def _handle_command(cmd: str, engine: "QueryEngine") -> None:  # type: ignore[na
                 f"Total chunks:    [green]{stats['total_chunks']}[/green]",
                 f"Unique sources:  [green]{stats['unique_sources']}[/green]",
             ]),
-            title="[bold]Collection Stats[/bold]",
+            title="[bold]Stats[/bold]",
             border_style="blue",
         ))
 
@@ -140,9 +127,9 @@ def _handle_command(cmd: str, engine: "QueryEngine") -> None:  # type: ignore[na
             return
         try:
             engine.switch_provider(arg)
-            console.print(f"[green]Switched to provider: [bold]{arg.upper()}[/bold][/green]")
+            console.print(f"[green]Switched to [bold]{arg.upper()}[/bold][/green]")
         except ValueError as exc:
             console.print(f"[red]{exc}[/red]")
 
     else:
-        console.print(f"[yellow]Unknown command '{verb}'. Type /help for available commands.[/yellow]")
+        console.print(f"[yellow]Unknown command '{verb}'. Type /help for options.[/yellow]")

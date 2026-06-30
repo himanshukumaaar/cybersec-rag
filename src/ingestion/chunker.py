@@ -1,10 +1,3 @@
-"""
-Text chunker: splits loaded page/section dicts into overlapping token chunks
-using LlamaIndex's SentenceSplitter.  Every chunk carries the full source
-metadata so the vector store can surface exact references later.
-"""
-
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -16,7 +9,6 @@ from src.utils.logger import logger
 
 
 class TextChunker:
-    """Chunks document page/section dicts into LlamaIndex Document objects."""
 
     def __init__(self) -> None:
         self._splitter = SentenceSplitter(
@@ -24,53 +16,24 @@ class TextChunker:
             chunk_overlap=CHUNK_OVERLAP,
         )
 
-    # ── Public API ─────────────────────────────────────────────────────────────
-
     def chunk_documents(self, document_list: list[dict[str, Any]]) -> list[Document]:
-        """Chunk every page/section dict and return a flat list of Documents.
-
-        Args:
-            document_list: Output from any DocumentLoader method.
-
-        Returns:
-            Flat list of LlamaIndex Document objects with attached metadata.
-        """
         all_chunks: list[Document] = []
         for page_dict in document_list:
-            chunks = self.chunk_text(page_dict["text"], page_dict)
-            all_chunks.extend(chunks)
+            all_chunks.extend(self.chunk_text(page_dict["text"], page_dict))
 
         logger.info("Created {} chunk(s) from {} page/section(s)", len(all_chunks), len(document_list))
         return all_chunks
 
-    def chunk_text(
-        self,
-        text: str,
-        metadata: dict[str, Any],
-    ) -> list[Document]:
-        """Split a single text block into overlapping chunks with metadata.
-
-        The heading context (heading_path / heading / page_number) is prepended
-        to every chunk so each one is self-contained for retrieval.
-
-        Args:
-            text: Raw text to chunk.
-            metadata: Page/section dict from the loader (source_file, etc.).
-
-        Returns:
-            List of LlamaIndex Document objects.
-        """
+    def chunk_text(self, text: str, metadata: dict[str, Any]) -> list[Document]:
         if not text.strip():
             return []
 
         heading_context = self._extract_heading_context(metadata)
         ingested_at = datetime.now(timezone.utc).isoformat()
 
-        # Build a temporary Document and let SentenceSplitter do the work
-        temp_doc = Document(text=text)
-        nodes = self._splitter.get_nodes_from_documents([temp_doc])
+        nodes = self._splitter.get_nodes_from_documents([Document(text=text)])
 
-        chunks: list[Document] = []
+        chunks = []
         for idx, node in enumerate(nodes):
             chunk_text = node.get_content()
             if heading_context:
@@ -83,7 +46,6 @@ class TextChunker:
                 "ingested_at": ingested_at,
             }
 
-            # Attach format-specific fields
             if "page_number" in metadata:
                 chunk_metadata["page_number"] = metadata["page_number"]
             if "heading_path" in metadata:
@@ -97,14 +59,11 @@ class TextChunker:
 
         return chunks
 
-    # ── Private helpers ────────────────────────────────────────────────────────
-
     @staticmethod
     def _extract_heading_context(metadata: dict[str, Any]) -> str:
-        """Return a short heading prefix to prepend to every chunk."""
-        if "heading_path" in metadata and metadata["heading_path"]:
+        if metadata.get("heading_path"):
             return f"[Section: {metadata['heading_path']}]"
-        if "heading" in metadata and metadata["heading"]:
+        if metadata.get("heading"):
             return f"[Heading: {metadata['heading']}]"
         if "page_number" in metadata:
             return f"[Page {metadata['page_number']}]"
@@ -114,7 +73,6 @@ class TextChunker:
 
     @staticmethod
     def _infer_file_type(metadata: dict[str, Any]) -> str:
-        """Infer file type from metadata keys or source filename."""
         source = metadata.get("source_file", "")
         if source.endswith(".pdf") or "page_number" in metadata:
             return "pdf"
