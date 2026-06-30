@@ -1,0 +1,30 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Environments
+.env
+.venv
+venv/
+env/
+
+# Project data (keep local, never commit)
+chroma_db/
+documents/
+logs/
+
+# Testing artifacts
+.pytest_cache/
+htmlcov/
+.coverage
+*.egg-info/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# Docker
+*.log
