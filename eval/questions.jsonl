@@ -1,0 +1,9 @@
+{"id": "q1", "question": "How does Kerberos authenticate users on a network?", "expected_source": "auth_protocols.md", "expected_keywords": ["ticket", "KDC", "TGT"], "answerable": true}
+{"id": "q2", "question": "What attack poisons local ARP caches to intercept traffic?", "expected_source": "network_attacks.md", "expected_keywords": ["ARP", "MITM"], "answerable": true}
+{"id": "q3", "question": "Which TCP port is used for LDAPS?", "expected_source": "ports_reference.md", "expected_keywords": ["636", "LDAP"], "answerable": true}
+{"id": "q4", "question": "How do parameterized queries prevent SQL injection?", "expected_source": "web_security.md", "expected_keywords": ["prepared", "SQL", "input"], "answerable": true}
+{"id": "q5", "question": "What is the purpose of the MITRE ATT&CK matrix?", "expected_source": "frameworks.md", "expected_keywords": ["tactics", "techniques", "adversary"], "answerable": true}
+{"id": "q6", "question": "Which command scans service versions on open ports with Nmap?", "expected_source": "enumeration.md", "expected_keywords": ["nmap", "-sV"], "answerable": true}
+{"id": "n1", "question": "What is the best recipe for sourdough bread?", "expected_source": null, "expected_keywords": [], "answerable": false}
+{"id": "n2", "question": "Who won the 2018 FIFA World Cup final?", "expected_source": null, "expected_keywords": [], "answerable": false}
+{"id": "n3", "question": "How do I care for a potted monstera plant indoors?", "expected_source": null, "expected_keywords": [], "answerable": false}

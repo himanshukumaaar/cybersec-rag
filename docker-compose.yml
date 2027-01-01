@@ -1,10 +1,8 @@
-version: "3.9"
-
 services:
   rag:
     build: .
     ports:
-      - "7860:7860"
+      - "127.0.0.1:7860:7860"
     volumes:
       - ./documents:/app/documents
       - ./chroma_db:/app/chroma_db
@@ -12,3 +10,4 @@ services:
     env_file:
       - .env
     restart: unless-stopped
+
