@@ -38,7 +38,7 @@ CHUNK_OVERLAP: int = _get_int_env("CHUNK_OVERLAP", 50)
 MIN_CHUNK_CHARS: int = _get_int_env("MIN_CHUNK_CHARS", 80)
 
 TOP_K_RESULTS: int = _get_int_env("TOP_K_RESULTS", 5)
-MIN_SIMILARITY_SCORE: float = _get_float_env("MIN_SIMILARITY_SCORE", 0.3)
+MIN_SIMILARITY_SCORE: float = _get_float_env("MIN_SIMILARITY_SCORE", 0.6)
 
 EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "openai").strip().lower()
 OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"

@@ -1,18 +1,28 @@
 # CyberSec RAG
 
-A personal cybersecurity knowledge assistant that lets you upload your own study notes, certification guides, and pentest reports, then query them with natural language. Answers come directly from your uploaded material, with exact source references on every response.
-
-Imagine uploading your CEH notes and asking *"how does Kerberos work?"* — you get a clear explanation pulled straight from your own Chapter 3 with the exact page number cited at the bottom. No generic AI filler, no hallucinated facts that contradict your source material.
+A personal cybersecurity knowledge assistant that lets you upload your own study notes, certification guides, and pentest reports, then query them with natural language. Answers come directly from your uploaded material, with source references appended automatically by the application on every response.
 
 ---
 
-## What it does
+## Upgrade notice
 
-- **Ingest** PDFs, Markdown (including Obsidian vaults), plain text, and DOCX files
-- **Store** all document vectors locally in ChromaDB — no cloud, no external database
-- **Query** in plain English — the system finds the most relevant chunks from your notes, sends them to Claude or GPT-4o, and returns an answer grounded in your material
-- **Cite sources** — every answer ends with a Sources section showing the filename and page/section it pulled from
-- **Remember across sessions** — ChromaDB persists between runs; you only ingest once
+The ChromaDB database **must be rebuilt** after upgrading to this version:
+
+- Collections are now separated per embedding model (`<collection>_<model>`).
+- Chunk IDs now use SHA-256 hashes over `source_path`, location, whole-file `chunk_index`, and content hash.
+- Similarity scores now use `1 - cosine distance` instead of `1 - (distance / 2)`.
+- Re-ingest your documents with `python ingest.py --directory <DIR>` after removing the old `chroma_db/` directory.
+
+---
+
+## What data leaves your machine
+
+- **Query time (LLM):** Your question and the retrieved document chunks are sent to the configured LLM provider (Anthropic Claude or OpenAI GPT-4o).
+- **Ingestion and query time (embeddings):**
+  - With `EMBEDDING_MODEL=openai`: document chunks and query text are sent to OpenAI (`text-embedding-3-small`).
+  - With `EMBEDDING_MODEL=huggingface`: embeddings are computed locally with `BAAI/bge-small-en-v1.5`; model weights are downloaded from Hugging Face Hub on first use.
+- **Local storage:** ChromaDB vectors, uploaded documents, and redacted logs remain on your local disk.
+- **No silent fallback:** If the configured embedding model cannot initialize, the app fails with a clear error instead of switching providers.
 
 ---
 
@@ -21,7 +31,7 @@ Imagine uploading your CEH notes and asking *"how does Kerberos work?"* — you 
 | Component | Technology |
 |---|---|
 | Language | Python 3.12 |
-| RAG Framework | LlamaIndex |
+| RAG Framework | LlamaIndex Core |
 | Vector Database | ChromaDB (local persistent) |
 | Embeddings | OpenAI `text-embedding-3-small` or HuggingFace `BAAI/bge-small-en-v1.5` |
 | LLM | Claude `claude-sonnet-4-6` or GPT-4o |
@@ -32,56 +42,65 @@ Imagine uploading your CEH notes and asking *"how does Kerberos work?"* — you 
 
 ## Prerequisites
 
-- Python 3.11 or higher (or Docker)
+- Python 3.12 (or Docker)
 - An Anthropic API key (`claude-sonnet-4-6`) **or** an OpenAI API key (`gpt-4o`)
-- At least one key is required to query; ingestion works without any key if you use the HuggingFace fallback embedder
+- At least one key is required to query; ingestion works without any key if you explicitly set `EMBEDDING_MODEL=huggingface`
 
 ---
 
 ## Setup (without Docker)
 
 ```bash
-git clone https://github.com/yourname/cybersec-rag.git
+git clone https://github.com/himanshukumaaar/cybersec-rag.git
 cd cybersec-rag
 
-# Create and activate a virtual environment
-python -m venv .venv
-.venv\Scripts\activate        # Windows
-# source .venv/bin/activate   # macOS / Linux
+python3.12 -m venv .venv
+source .venv/bin/activate
 
-# Install dependencies
+pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 
-# Configure
 cp .env.example .env
-# Open .env and fill in your API key(s)
 ```
 
-### `.env` file
+For development and running tests:
 
+```bash
+pip install -r requirements-dev.txt
 ```
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...          # optional
-LLM_PROVIDER=claude            # or openai
-EMBEDDING_MODEL=openai         # or huggingface (no OpenAI key needed)
-```
+
+### Environment variables (`.env`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | empty | API key for Claude |
+| `OPENAI_API_KEY` | empty | API key for OpenAI LLM and/or embeddings |
+| `LLM_PROVIDER` | `claude` | Default LLM provider (`claude` or `openai`) |
+| `EMBEDDING_MODEL` | `openai` | Embedding provider (`openai` or `huggingface`) |
+| `GRADIO_HOST` | `127.0.0.1` | Host interface for the web UI |
+| `GRADIO_PORT` | `7860` | Port for the web UI |
+| `WEB_UI_USERNAME` | empty | Login username (required with password when binding publicly) |
+| `WEB_UI_PASSWORD` | empty | Login password (required with username when binding publicly) |
+| `LLM_TIMEOUT_SECONDS` | `60` | Timeout per LLM API request |
+| `LLM_MAX_RETRIES` | `3` | Retry count for transient LLM errors |
+| `MAX_QUESTION_LENGTH` | `2000` | Maximum allowed question length in characters |
+| `MIN_SIMILARITY_SCORE` | `0.6` | Minimum cosine similarity required to include a chunk |
+
+The web UI refuses to bind to any non-loopback address unless both `WEB_UI_USERNAME` and `WEB_UI_PASSWORD` are set.
 
 ---
 
 ## Ingesting your notes
 
 ```bash
-# Single file
 python ingest.py --file ~/Downloads/Security+_Study_Guide.pdf
 
-# Entire Obsidian vault
 python ingest.py --directory ~/Documents/ObsidianVault/
 
-# Any folder of mixed files
 python ingest.py --directory ~/pentest-reports/
 ```
 
-The first ingest of a file creates chunks and stores them. Running the same command again skips already-ingested chunks, so it is safe to re-run after adding new files.
+Re-ingesting an unchanged file skips existing chunks. Re-ingesting a modified file replaces its stale chunks while leaving other files untouched, including files with the same filename in different folders.
 
 ---
 
@@ -91,8 +110,6 @@ The first ingest of a file creates chunks and stores them. Running the same comm
 python main.py
 ```
 
-You'll see a startup banner with your collection stats and the active LLM. Just type a question and press Enter.
-
 ---
 
 ## Starting the web UI
@@ -101,7 +118,7 @@ You'll see a startup banner with your collection stats and the active LLM. Just 
 python main.py --web
 ```
 
-Open [http://localhost:7860](http://localhost:7860) in your browser. Upload files directly from the UI and chat in real time.
+Open `http://127.0.0.1:7860` in your browser. If `WEB_UI_USERNAME` and `WEB_UI_PASSWORD` are set, Gradio prompts for login before granting access.
 
 ---
 
@@ -109,12 +126,10 @@ Open [http://localhost:7860](http://localhost:7860) in your browser. Upload file
 
 ```bash
 cp .env.example .env
-# Fill in your API key(s) in .env
-
-docker-compose up --build
+docker compose up --build
 ```
 
-Open [http://localhost:7860](http://localhost:7860). Your `documents/` and `chroma_db/` directories are mounted as volumes, so all data persists across container restarts.
+The container runs as a non-root user, binds Gradio on `0.0.0.0` inside the container (so `WEB_UI_USERNAME` and `WEB_UI_PASSWORD` are mandatory in `.env`), includes a health check, and publishes the port on `127.0.0.1:7860` only.
 
 ---
 
@@ -122,25 +137,12 @@ Open [http://localhost:7860](http://localhost:7860). Your `documents/` and `chro
 
 | Type | Extension | What's indexed |
 |---|---|---|
-| PDF | `.pdf` | Text extracted page by page, with page number in every chunk |
-| Markdown | `.md` | Sections split by heading, full heading path in every chunk |
+| PDF | `.pdf` | Page-by-page text; only lines repeated across pages are stripped |
+| Markdown | `.md` | Heading levels 1 to 6; headings inside fenced code blocks are ignored |
 | Plain text | `.txt` | Split into 100-line blocks |
-| Word document | `.docx` | Paragraphs with heading context |
+| Word document | `.docx` | Paragraphs and tables extracted in document order |
 
----
-
-## Example questions
-
-```
-How does Kerberos authentication work?
-What are the phases of a penetration test?
-Explain the difference between IDS and IPS.
-What port does LDAP use?
-How does a SQL injection attack work?
-What is the purpose of the MITRE ATT&CK framework?
-How do I enumerate SMB shares during a pentest?
-What is the difference between symmetric and asymmetric encryption?
-```
+Hidden files/folders, `.trash`, and symlinks pointing outside the selected directory are skipped. Files are validated for extension, size, and actual file signature/type.
 
 ---
 
@@ -150,9 +152,9 @@ What is the difference between symmetric and asymmetric encryption?
 |---|---|
 | `python ingest.py --file PATH` | Ingest a single file |
 | `python ingest.py --directory DIR` | Ingest all supported files in a folder |
-| `python ingest.py --list` | Show all ingested sources with chunk counts |
+| `python ingest.py --list` | Show all ingested sources with full source path and chunk counts |
 | `python ingest.py --stats` | Show overall collection statistics |
-| `python ingest.py --delete FILENAME` | Remove a source and all its chunks |
+| `python ingest.py --delete SOURCE_PATH` | Remove a source by full source path |
 
 ---
 
@@ -160,7 +162,7 @@ What is the difference between symmetric and asymmetric encryption?
 
 | Command | Description |
 |---|---|
-| `/sources` | List all ingested documents |
+| `/sources` | List all ingested documents with source paths |
 | `/stats` | Show collection statistics |
 | `/provider claude` | Switch to Claude |
 | `/provider openai` | Switch to OpenAI |
@@ -170,85 +172,71 @@ What is the difference between symmetric and asymmetric encryption?
 
 ---
 
-## How sources work
+## How sources and similarity work
 
-Every answer includes a Sources section that looks like this:
+Every answer appends a verified Sources section generated strictly by application code:
 
-```
+```text
 Sources:
 - Security+_Notes.pdf — Page 42 (score: 0.87)
 - CEH_Guide.pdf — Section: Chapter 5 > Network Attacks (score: 0.74)
 ```
 
-The score is the cosine similarity between your question and the retrieved chunk. Higher is more relevant. Chunks below 0.3 similarity are never used.
-
-The system is configured to only answer from your uploaded context. If you ask about something that's not in any of your notes, it will tell you instead of making something up.
+The score is cosine similarity (`1 - cosine distance`). Chunks below `MIN_SIMILARITY_SCORE` (default `0.6`, tuned with `eval/run_eval.py` on `BAAI/bge-small-en-v1.5`) are filtered out. Re-run the evaluation script if you switch to OpenAI embeddings.
 
 ---
 
-## Switching between Claude and OpenAI
-
-Set the default in `.env`:
-
-```
-LLM_PROVIDER=claude   # or openai
-```
-
-Or switch mid-session in the CLI:
-
-```
-/provider openai
-/provider claude
-```
-
-Both providers use the same prompt template and return the same response structure.
-
----
-
-## Running tests
+## Running tests and evaluation
 
 ```bash
-pytest tests/ -v --tb=short
+ruff check .
+pytest
+EMBEDDING_MODEL=huggingface python eval/run_eval.py
 ```
 
-All 19 tests cover ingestion (loaders, chunker, file utils), retrieval (vector store operations), and query engine logic (with mocked LLM calls).
+All 49 tests run offline without API keys or network access and cover ingestion (loaders, fenced code blocks, PDF header stripping, DOCX tables, chunk numbering and merging, file validation, embedder behavior, log redaction), retrieval (ranking, cosine scores, filtering, multi-page IDs, updates, same-filename isolation, per-model collections), query engine (lazy LLM initialization, validation, streaming error handling, prompt injection escaping, client retries/timeouts/empty responses), config validation, and web UI auth/isolation.
 
 ---
 
 ## Project structure
 
-```
+```text
 cybersec-rag/
 ├── src/
 │   ├── ingestion/
-│   │   ├── loader.py       
-│   │   ├── chunker.py      
-│   │   └── embedder.py     
+│   │   ├── loader.py
+│   │   ├── chunker.py
+│   │   └── embedder.py
 │   ├── retrieval/
-│   │   ├── vector_store.py 
-│   │   └── query_engine.py 
+│   │   ├── vector_store.py
+│   │   └── query_engine.py
 │   ├── llm/
+│   │   ├── types.py
 │   │   ├── claude_client.py
 │   │   ├── openai_client.py
 │   │   └── prompt_builder.py
 │   ├── interface/
-│   │   ├── cli.py          
-│   │   └── web_ui.py       
+│   │   ├── cli.py
+│   │   └── web_ui.py
 │   └── utils/
-│       ├── logger.py       
-│       └── file_utils.py   
+│       ├── logger.py
+│       └── file_utils.py
 ├── tests/
 │   ├── test_ingestion.py
 │   ├── test_retrieval.py
 │   └── test_query_engine.py
-├── documents/              
-├── chroma_db/              
-├── logs/                   
-├── main.py                 
-├── ingest.py               
-├── config.py               
+├── eval/
+│   ├── questions.jsonl
+│   └── run_eval.py
+├── .github/workflows/ci.yml
+├── main.py
+├── ingest.py
+├── config.py
 ├── requirements.txt
+├── requirements-dev.txt
+├── ruff.toml
 ├── Dockerfile
+├── .dockerignore
 ├── docker-compose.yml
 └── .env.example
 ```
