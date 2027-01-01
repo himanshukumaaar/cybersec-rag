@@ -1,36 +1,13 @@
-# Core RAG framework - using latest compatible versions
-llama-index>=0.12.0
-llama-index-vector-stores-chroma>=0.4.0
-llama-index-embeddings-openai>=0.3.0
-llama-index-embeddings-huggingface>=0.5.0
-llama-index-llms-anthropic>=0.6.0
-llama-index-llms-openai>=0.3.0
-
-# Vector store
-chromadb>=0.5.5
-
-# Document parsing
-pypdf>=4.3.1
-markdown-it-py>=3.0.0
-python-docx>=1.1.2
-
-# LLM clients (direct SDK - used alongside LlamaIndex)
-anthropic>=0.40.0
-openai>=1.50.0
-
-# Interface
-rich>=13.7.1
-gradio>=4.43.0
-
-# Configuration
-python-dotenv>=1.0.1
-
-# Logging
-loguru>=0.7.2
-
-# Testing
-pytest>=8.3.2
-pytest-asyncio>=0.23.8
-
-# HuggingFace (fallback embedder)
-sentence-transformers>=3.1.0
+llama-index-core==0.14.26
+llama-index-embeddings-openai==0.8.0
+llama-index-embeddings-huggingface==0.9.0
+chromadb==1.5.9
+pypdf==7.4.2
+python-docx==1.2.0
+anthropic==2.25.0
+openai==3.77.0
+rich==15.0.0
+gradio==6.34.0
+python-dotenv==1.2.5
+loguru==0.8.0
+sentence-transformers==6.3.0
