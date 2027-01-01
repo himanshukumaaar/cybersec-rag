@@ -7,6 +7,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+_EVAL_TOP_K = 3
+
 _SAMPLE_DOCS = [
     {
         "source_file": "auth_protocols.md",
@@ -100,21 +102,34 @@ def main() -> None:
 
         pos_scores: list[float] = []
         neg_scores: list[float] = []
+        precision_sum = 0.0
+        recall_sum = 0.0
+        rr_sum = 0.0
         top1_hits = 0
         answerable_count = 0
 
         for item in questions:
-            results = store.similarity_search(item["question"], top_k=3, min_score=-1.0)
+            results = store.similarity_search(item["question"], top_k=_EVAL_TOP_K, min_score=-1.0)
+            retrieved_sources = [r.metadata.get("source_file") for r in results]
             top_score = results[0].score if results else -1.0
-            top_source = results[0].metadata.get("source_file") if results else None
+            top_source = retrieved_sources[0] if retrieved_sources else None
 
             if item["answerable"]:
                 answerable_count += 1
                 pos_scores.append(top_score)
-                hit = top_source == item["expected_source"]
-                if hit:
+                expected = item["expected_source"]
+                hit_top1 = top_source == expected
+                if hit_top1:
                     top1_hits += 1
-                status = "HIT" if hit else f"MISS (got {top_source})"
+
+                relevant_in_k = sum(1 for src in retrieved_sources if src == expected)
+                precision_sum += relevant_in_k / _EVAL_TOP_K if _EVAL_TOP_K else 0.0
+                recall_sum += 1.0 if expected in retrieved_sources else 0.0
+                for rank, src in enumerate(retrieved_sources, start=1):
+                    if src == expected:
+                        rr_sum += 1.0 / rank
+                        break
+                status = "HIT" if hit_top1 else f"MISS (got {top_source})"
             else:
                 neg_scores.append(top_score)
                 status = "NEG"
@@ -124,10 +139,17 @@ def main() -> None:
         min_pos = min(pos_scores) if pos_scores else 0.0
         max_neg = max(neg_scores) if neg_scores else 0.0
         recommended = round((min_pos + max_neg) / 2.0, 2) if pos_scores and neg_scores else 0.5
+        precision_at_k = precision_sum / answerable_count if answerable_count else 0.0
+        recall_at_k = recall_sum / answerable_count if answerable_count else 0.0
+        mrr = rr_sum / answerable_count if answerable_count else 0.0
 
         print()
+        print("Note: Evaluated against built-in sample documents, not private user notes.")
         print(f"Answerable top-1 accuracy: {top1_hits}/{answerable_count}")
-        print(f"Answerable scores: min={min_pos:.4f}, max={max(pos_scores):.4f}")
+        print(f"Precision@{_EVAL_TOP_K}: {precision_at_k:.4f}")
+        print(f"Recall@{_EVAL_TOP_K}:    {recall_at_k:.4f}")
+        print(f"MRR:         {mrr:.4f}")
+        print(f"Answerable scores:   min={min_pos:.4f}, max={max(pos_scores):.4f}")
         print(f"Unanswerable scores: min={min(neg_scores):.4f}, max={max_neg:.4f}")
         print(f"Recommended MIN_SIMILARITY_SCORE midpoint: {recommended:.2f}")
 
