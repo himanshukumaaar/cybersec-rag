@@ -1,8 +1,10 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Iterator
 
-from config import LLM_PROVIDER, MIN_SIMILARITY_SCORE, TOP_K_RESULTS
-from src.llm.claude_client import LLMResponse
+from llama_index.core import Document
+
+from config import LLM_PROVIDER, MAX_QUESTION_LENGTH, MIN_SIMILARITY_SCORE, TOP_K_RESULTS
+from src.llm.types import LLMResponse
 from src.retrieval.vector_store import RetrievalResult, VectorStore
 from src.utils.logger import logger
 
@@ -24,18 +26,62 @@ class QueryResult:
 
 class QueryEngine:
 
-    def __init__(self, provider: str | None = None) -> None:
-        self._vector_store = VectorStore()
-        self._provider = (provider or LLM_PROVIDER).lower()
-        self._llm = self._build_llm_client(self._provider)
+    def __init__(
+        self,
+        provider: str | None = None,
+        vector_store: VectorStore | None = None,
+    ) -> None:
+        self._vector_store = vector_store or VectorStore()
+        selected = (provider or LLM_PROVIDER).strip().lower()
+        if selected not in ("claude", "openai"):
+            raise ValueError(f"Unknown provider '{selected}'. Use 'claude' or 'openai'.")
+        self._provider = selected
+        self._llm: Any | None = None
         logger.info("QueryEngine ready — provider: {}", self._provider)
 
+    @property
+    def provider(self) -> str:
+        return self._provider
+
+    @property
+    def embedder(self) -> Any:
+        return self._vector_store.embedder
+
+    def get_stats(self) -> dict[str, Any]:
+        return self._vector_store.get_collection_stats()
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        return self._vector_store.list_sources()
+
+    def embed_chunks(self, chunks: list[Document]) -> list[Document]:
+        return self._vector_store.embed_chunks(chunks)
+
+    def add_documents(self, chunks: list[Document]) -> dict[str, int]:
+        return self._vector_store.add_documents(chunks)
+
+    def _get_llm_client(self) -> Any:
+        if self._llm is None:
+            self._llm = self._build_llm_client(self._provider)
+        return self._llm
+
+    @staticmethod
+    def _validate_question(question: str) -> str:
+        cleaned = question.strip()
+        if not cleaned:
+            raise ValueError("Question must not be empty.")
+        if len(cleaned) > MAX_QUESTION_LENGTH:
+            raise ValueError(
+                f"Question exceeds the maximum length of {MAX_QUESTION_LENGTH} characters."
+            )
+        return cleaned
+
     def query(self, question: str) -> QueryResult:
-        chunks = self._vector_store.similarity_search(question, TOP_K_RESULTS, MIN_SIMILARITY_SCORE)
+        cleaned = self._validate_question(question)
+        chunks = self._vector_store.similarity_search(cleaned, TOP_K_RESULTS, MIN_SIMILARITY_SCORE)
 
         if not chunks:
             return QueryResult(
-                question=question,
+                question=cleaned,
                 answer=_NO_RESULTS_MESSAGE,
                 sources=[],
                 similarity_scores=[],
@@ -43,10 +89,11 @@ class QueryEngine:
                 model=self._provider,
             )
 
-        response: LLMResponse = self._llm.ask(question, chunks)
+        llm = self._get_llm_client()
+        response: LLMResponse = llm.ask(cleaned, chunks)
 
         return QueryResult(
-            question=question,
+            question=cleaned,
             answer=response.answer,
             sources=self.format_sources(chunks),
             similarity_scores=[c.score for c in chunks],
@@ -55,13 +102,34 @@ class QueryEngine:
         )
 
     def stream_query(self, question: str) -> Iterator[str]:
-        chunks = self._vector_store.similarity_search(question, TOP_K_RESULTS, MIN_SIMILARITY_SCORE)
+        try:
+            cleaned = self._validate_question(question)
+            chunks = self._vector_store.similarity_search(
+                cleaned, TOP_K_RESULTS, MIN_SIMILARITY_SCORE
+            )
+        except ValueError as exc:
+            yield f"Error: {exc}"
+            return
+        except Exception:
+            logger.exception("Retrieval failed during streaming query")
+            yield "Error: Failed to search your uploaded notes. Check the logs for details."
+            return
 
         if not chunks:
             yield _NO_RESULTS_MESSAGE
             return
 
-        yield from self._llm.stream_ask(question, chunks)
+        try:
+            llm = self._get_llm_client()
+            yield from llm.stream_ask(cleaned, chunks)
+        except (ValueError, RuntimeError) as exc:
+            logger.error("Streaming query failed: {}", type(exc).__name__)
+            yield f"\n\nError: {exc}"
+            return
+        except Exception:
+            logger.exception("Unexpected error during streaming query")
+            yield "\n\nError: Unable to generate a response right now. Check the logs for details."
+            return
 
         yield "\n\n---\n**Sources:**\n" + self._format_sources_text(chunks)
 
@@ -70,28 +138,34 @@ class QueryEngine:
         result = []
         for chunk in chunks:
             meta = chunk.metadata
-            src = meta.get("source_file", "unknown")
+            src = meta.get("source_path") or meta.get("source_file", "unknown")
+            filename = meta.get("source_file", src)
             location = self._location_string(meta)
             key = f"{src}::{location}"
             if key not in seen:
                 seen.add(key)
-                result.append({"filename": src, "location": location, "score": chunk.score})
+                result.append({
+                    "source_path": src,
+                    "filename": filename,
+                    "location": location,
+                    "score": chunk.score,
+                })
         return result
 
     def switch_provider(self, provider: str) -> None:
-        provider = provider.lower()
-        if provider not in ("claude", "openai"):
-            raise ValueError(f"Unknown provider '{provider}'. Use 'claude' or 'openai'.")
-        self._provider = provider
-        self._llm = self._build_llm_client(provider)
-        logger.info("Switched to provider: {}", provider)
+        selected = provider.strip().lower()
+        if selected not in ("claude", "openai"):
+            raise ValueError(f"Unknown provider '{selected}'. Use 'claude' or 'openai'.")
+        self._provider = selected
+        self._llm = None
+        logger.info("Switched to provider: {}", selected)
 
     @staticmethod
     def _build_llm_client(provider: str) -> Any:
         if provider == "claude":
             from src.llm.claude_client import ClaudeClient
             return ClaudeClient()
-        elif provider == "openai":
+        if provider == "openai":
             from src.llm.openai_client import OpenAIClient
             return OpenAIClient()
         raise ValueError(f"Unknown LLM provider: '{provider}'")
@@ -111,3 +185,4 @@ class QueryEngine:
         if "line_start" in meta:
             return f"Line {meta['line_start']}"
         return f"Chunk {meta.get('chunk_index', '?')}"
+
