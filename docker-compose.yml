@@ -1,14 +1,17 @@
-version: "3.9"
-
 services:
   rag:
     build: .
     ports:
-      - "7860:7860"
+      - "127.0.0.1:7860:7860"
     volumes:
       - ./documents:/app/documents
       - ./chroma_db:/app/chroma_db
       - ./logs:/app/logs
     env_file:
       - .env
+    environment:
+      WEB_UI_HOST: "0.0.0.0"
+      WEB_UI_USERNAME: "${WEB_UI_USERNAME}"
+      WEB_UI_PASSWORD: "${WEB_UI_PASSWORD}"
     restart: unless-stopped
+

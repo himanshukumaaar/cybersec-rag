@@ -1,6 +1,5 @@
 import argparse
 import sys
-from pathlib import Path
 
 from rich.console import Console
 from rich.panel import Panel
@@ -11,14 +10,12 @@ console = Console()
 
 def _run_ingestion(path: str, is_directory: bool = False) -> None:
     from src.ingestion.chunker import TextChunker
-    from src.ingestion.embedder import Embedder
     from src.ingestion.loader import DocumentLoader
     from src.retrieval.vector_store import VectorStore
     from src.utils.file_utils import is_obsidian_vault
 
     loader = DocumentLoader()
     chunker = TextChunker()
-    embedder = Embedder()
     store = VectorStore()
 
     if is_directory:
@@ -41,18 +38,20 @@ def _run_ingestion(path: str, is_directory: bool = False) -> None:
     console.print(f"[green]Created {len(chunks)} chunk(s)[/green]")
 
     with console.status("Embedding…"):
-        embedded = embedder.embed_chunks(chunks)
+        embedded = store.embed_chunks(chunks)
     console.print(f"[green]Embedded {len(embedded)} chunk(s)[/green]")
 
     with console.status("Storing in ChromaDB…"):
         result = store.add_documents(embedded)
 
-    if result["added"] > 0:
+    deleted_count = result.get("deleted", 0)
+    if result["added"] > 0 or deleted_count > 0:
         console.print(
             Panel(
                 f"[bold green]✓ Done[/bold green]\n"
                 f"Added: {result['added']} chunks\n"
-                f"Skipped (already ingested): {result['skipped']} chunks",
+                f"Skipped (already ingested): {result['skipped']} chunks\n"
+                f"Replaced/deleted stale: {deleted_count} chunks",
                 title="Success",
                 border_style="green",
             )
@@ -76,12 +75,18 @@ def _list_sources() -> None:
         return
 
     table = Table(title="Ingested Sources", show_lines=True)
-    table.add_column("Filename", style="cyan")
+    table.add_column("Source Path", style="cyan")
+    table.add_column("Filename", style="white")
     table.add_column("Chunks", style="green", justify="right")
     table.add_column("Ingested At", style="dim")
 
     for s in sources:
-        table.add_row(s["filename"], str(s["chunk_count"]), s["ingested_at"])
+        table.add_row(
+            s.get("source_path", s["filename"]),
+            s["filename"],
+            str(s["chunk_count"]),
+            s["ingested_at"],
+        )
 
     console.print(table)
 
@@ -102,14 +107,14 @@ def _show_stats() -> None:
     ))
 
 
-def _delete_source(source_file: str) -> None:
+def _delete_source(source_path: str) -> None:
     from src.retrieval.vector_store import VectorStore
 
-    deleted = VectorStore().delete_source(source_file)
+    deleted = VectorStore().delete_source(source_path)
     if deleted:
-        console.print(f"[green]✓ Deleted {deleted} chunk(s) for '{source_file}'[/green]")
+        console.print(f"[green]✓ Deleted {deleted} chunk(s) for '{source_path}'[/green]")
     else:
-        console.print(f"[yellow]No chunks found for '{source_file}'.[/yellow]")
+        console.print(f"[yellow]No chunks found for '{source_path}'.[/yellow]")
 
 
 def main() -> None:
@@ -119,7 +124,11 @@ def main() -> None:
     group.add_argument("--directory", metavar="DIR", help="Ingest all files in a directory")
     group.add_argument("--list", action="store_true", help="List ingested sources")
     group.add_argument("--stats", action="store_true", help="Show collection stats")
-    group.add_argument("--delete", metavar="FILENAME", help="Remove a source")
+    group.add_argument(
+        "--delete",
+        metavar="SOURCE_PATH",
+        help="Remove a source by full source path",
+    )
 
     args = parser.parse_args()
 
@@ -134,13 +143,19 @@ def main() -> None:
             _show_stats()
         elif args.delete:
             _delete_source(args.delete)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, RuntimeError, PermissionError, OSError) as exc:
         console.print(f"[bold red]✗ Error:[/bold red] {exc}")
         sys.exit(1)
     except KeyboardInterrupt:
         console.print("\n[yellow]Aborted.[/yellow]")
         sys.exit(0)
+    except Exception:
+        from src.utils.logger import logger
+        logger.exception("Unexpected error during ingestion CLI")
+        console.print("[bold red]✗ Error:[/bold red] Unexpected error. Check the logs for details.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
     main()
+

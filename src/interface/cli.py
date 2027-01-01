@@ -8,6 +8,8 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.table import Table
 
+from src.utils.logger import logger
+
 console = Console()
 
 _BANNER = """
@@ -37,17 +39,18 @@ def run_cli() -> None:
     try:
         from src.retrieval.query_engine import QueryEngine
         engine = QueryEngine()
-    except Exception as exc:
+    except (ValueError, RuntimeError, OSError) as exc:
+        logger.error("CLI failed to start: {}", type(exc).__name__)
         console.print(f"[bold red]Failed to start:[/bold red] {exc}")
         sys.exit(1)
 
-    stats = engine._vector_store.get_collection_stats()
+    stats = engine.get_stats()
     console.print(
         Panel(
             f"Collection: [cyan]{stats['collection_name']}[/cyan]  |  "
             f"Chunks: [green]{stats['total_chunks']}[/green]  |  "
             f"Sources: [green]{stats['unique_sources']}[/green]  |  "
-            f"Provider: [yellow]{engine._provider.upper()}[/yellow]\n\n"
+            f"Provider: [yellow]{engine.provider.upper()}[/yellow]\n\n"
             f"Type /help for commands.",
             title="[bold]CyberSec RAG[/bold]",
             border_style="blue",
@@ -72,10 +75,20 @@ def run_cli() -> None:
         answer_text = ""
 
         console.print("[bold green]Assistant[/bold green]")
-        with Live(console=console, refresh_per_second=12) as live:
-            for token in engine.stream_query(user_input):
-                answer_text += token
-                live.update(Markdown(answer_text))
+        try:
+            with Live(console=console, refresh_per_second=12) as live:
+                for token in engine.stream_query(user_input):
+                    answer_text += token
+                    live.update(Markdown(answer_text))
+            if not answer_text.strip():
+                console.print("[yellow]No response was returned. Please try again.[/yellow]")
+        except KeyboardInterrupt:
+            console.print("\n[yellow]Response interrupted.[/yellow]")
+        except Exception:
+            logger.exception("Error while streaming response in CLI")
+            console.print(
+                "\n[bold red]Error:[/bold red] Unable to complete the response. Check logs for details."
+            )
 
         console.print(f"\n[dim]{time.perf_counter() - start:.2f}s[/dim]")
 
@@ -96,20 +109,26 @@ def _handle_command(cmd: str, engine) -> None:
         console.print(_HELP_TEXT)
 
     elif verb == "/sources":
-        sources = engine._vector_store.list_sources()
+        sources = engine.list_sources()
         if not sources:
             console.print("[yellow]No documents ingested yet.[/yellow]")
             return
         table = Table(title="Ingested Sources", show_lines=True)
-        table.add_column("Filename", style="cyan")
+        table.add_column("Source Path", style="cyan")
+        table.add_column("Filename", style="white")
         table.add_column("Chunks", style="green", justify="right")
         table.add_column("Ingested At", style="dim")
         for s in sources:
-            table.add_row(s["filename"], str(s["chunk_count"]), s["ingested_at"])
+            table.add_row(
+                s.get("source_path", s["filename"]),
+                s["filename"],
+                str(s["chunk_count"]),
+                s["ingested_at"],
+            )
         console.print(table)
 
     elif verb == "/stats":
-        stats = engine._vector_store.get_collection_stats()
+        stats = engine.get_stats()
         console.print(Panel(
             "\n".join([
                 f"Collection:      [cyan]{stats['collection_name']}[/cyan]",
@@ -133,3 +152,4 @@ def _handle_command(cmd: str, engine) -> None:
 
     else:
         console.print(f"[yellow]Unknown command '{verb}'. Type /help for options.[/yellow]")
+
