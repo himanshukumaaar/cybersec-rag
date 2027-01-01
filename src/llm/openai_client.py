@@ -6,11 +6,11 @@ import openai
 from config import (
     LLM_MAX_RETRIES,
     LLM_MODEL_OPENAI,
-    LLM_TIMEOUT_SECONDS,
+    LLM_TIMEOUT,
     OPENAI_API_KEY,
 )
 from src.llm.prompt_builder import build_query_prompt, build_system_prompt
-from src.llm.types import LLMResponse
+from src.llm.response import LLMResponse
 from src.retrieval.vector_store import RetrievalResult
 from src.utils.logger import logger
 
@@ -24,7 +24,7 @@ class OpenAIClient:
             raise ValueError("OPENAI_API_KEY is not set. Add it to your .env file.")
         self._client = openai.OpenAI(
             api_key=OPENAI_API_KEY,
-            timeout=LLM_TIMEOUT_SECONDS,
+            timeout=LLM_TIMEOUT,
             max_retries=0,
         )
         self._system_prompt = build_system_prompt()
@@ -104,10 +104,12 @@ class OpenAIClient:
                     stream=True,
                 )
                 for chunk in stream:
-                    if not chunk.choices:
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
                         continue
-                    delta = chunk.choices[0].delta.content
-                    if delta:
+                    delta_obj = getattr(choices[0], "delta", None)
+                    delta = getattr(delta_obj, "content", None)
+                    if isinstance(delta, str) and delta:
                         emitted_any = True
                         yield delta
                 if not emitted_any:

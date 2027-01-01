@@ -80,6 +80,8 @@ def run_cli() -> None:
                 for token in engine.stream_query(user_input):
                     answer_text += token
                     live.update(Markdown(answer_text))
+            if not answer_text.strip():
+                console.print("[yellow]No response was returned. Please try again.[/yellow]")
         except KeyboardInterrupt:
             console.print("\n[yellow]Response interrupted.[/yellow]")
         except Exception:

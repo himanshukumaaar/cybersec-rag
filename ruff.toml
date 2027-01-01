@@ -4,3 +4,4 @@
 "src/interface/cli.py" = ["BLE001"]
 "src/interface/web_ui.py" = ["BLE001"]
 "src/retrieval/query_engine.py" = ["BLE001"]
+"src/retrieval/vector_store.py" = ["BLE001"]

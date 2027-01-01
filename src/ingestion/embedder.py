@@ -47,7 +47,8 @@ class Embedder:
     def embed_query(self, query_text: str) -> list[float]:
         if not query_text.strip():
             raise ValueError("Query text must not be empty.")
-        return self._embed_model.get_text_embedding(query_text)
+        vector = self._embed_model.get_text_embedding(query_text)
+        return self._validate_vector(vector)
 
     def embed_chunks(self, chunks: list[Document]) -> list[Document]:
         if not chunks:
@@ -57,19 +58,42 @@ class Embedder:
         logger.info("Embedding {} chunk(s) in {} batch(es)", len(chunks), total_batches)
 
         embedded: list[Document] = []
+        expected_dim: int | None = None
         for batch_num, start in enumerate(range(0, len(chunks), _BATCH_SIZE), start=1):
             batch = chunks[start : start + _BATCH_SIZE]
             texts = [doc.get_content() for doc in batch]
 
             logger.debug("Batch {}/{} ({} chunks)", batch_num, total_batches, len(batch))
             vectors = self._embed_model.get_text_embedding_batch(texts)
+            if len(vectors) != len(batch):
+                raise RuntimeError(
+                    f"Embedding count mismatch: expected {len(batch)}, got {len(vectors)}."
+                )
 
             for doc, vector in zip(batch, vectors):
-                doc.embedding = vector
+                clean = self._validate_vector(vector)
+                if expected_dim is None:
+                    expected_dim = len(clean)
+                elif len(clean) != expected_dim:
+                    raise RuntimeError(
+                        f"Inconsistent embedding dimensions: expected {expected_dim}, got {len(clean)}."
+                    )
+                doc.embedding = clean
             embedded.extend(batch)
 
         logger.info("Done — embedded {} chunk(s)", len(embedded))
         return embedded
+
+    @staticmethod
+    def _validate_vector(vector: Any) -> list[float]:
+        if not isinstance(vector, (list, tuple)) or len(vector) == 0:
+            raise RuntimeError("Embedding model returned an empty vector.")
+        clean: list[float] = []
+        for value in vector:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise RuntimeError("Embedding model returned an invalid non-finite value.")
+            clean.append(float(value))
+        return clean
 
     @classmethod
     def _get_or_build_model(cls, model_id: str) -> Any:

@@ -6,9 +6,9 @@ from pathlib import Path
 import gradio as gr
 
 from config import (
-    GRADIO_HOST,
     GRADIO_PORT,
     LLM_PROVIDER,
+    WEB_UI_HOST,
     WEB_UI_PASSWORD,
     WEB_UI_USERNAME,
 )
@@ -195,7 +195,7 @@ def _make_auth_fn(username: str, password: str):
 
 
 def run_web_ui(
-    host: str = GRADIO_HOST,
+    host: str = WEB_UI_HOST,
     port: int = GRADIO_PORT,
     username: str = WEB_UI_USERNAME,
     password: str = WEB_UI_PASSWORD,

@@ -7,10 +7,10 @@ from config import (
     ANTHROPIC_API_KEY,
     LLM_MAX_RETRIES,
     LLM_MODEL_CLAUDE,
-    LLM_TIMEOUT_SECONDS,
+    LLM_TIMEOUT,
 )
 from src.llm.prompt_builder import build_query_prompt, build_system_prompt
-from src.llm.types import LLMResponse
+from src.llm.response import LLMResponse
 from src.retrieval.vector_store import RetrievalResult
 from src.utils.logger import logger
 
@@ -24,7 +24,7 @@ class ClaudeClient:
             raise ValueError("ANTHROPIC_API_KEY is not set. Add it to your .env file.")
         self._client = anthropic.Anthropic(
             api_key=ANTHROPIC_API_KEY,
-            timeout=LLM_TIMEOUT_SECONDS,
+            timeout=LLM_TIMEOUT,
             max_retries=0,
         )
         self._system_prompt = build_system_prompt()

@@ -42,7 +42,6 @@ class DocumentLoader:
         return loader_fn(file_path, source_path=resolved_source)
 
     def load_directory(self, directory_path: str) -> list[dict[str, Any]]:
-        root = Path(directory_path).resolve()
         files = list_documents(directory_path)
         if not files:
             logger.warning("No supported documents found in '{}'", directory_path)
@@ -59,8 +58,8 @@ class DocumentLoader:
             task = progress.add_task("Loading documents...", total=len(files))
             for file_path in files:
                 try:
-                    rel_source = Path(file_path).resolve().relative_to(root).as_posix()
-                    pages = self.load_document(file_path, source_path=rel_source)
+                    abs_source = Path(file_path).resolve().as_posix()
+                    pages = self.load_document(file_path, source_path=abs_source)
                     all_pages.extend(pages)
                 except (FileNotFoundError, ValueError, RuntimeError, PermissionError, OSError) as exc:
                     logger.error("Failed to load '{}': {}", Path(file_path).name, exc)

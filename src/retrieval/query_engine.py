@@ -10,7 +10,7 @@ from config import (
     MIN_SIMILARITY_SCORE,
     TOP_K_RESULTS,
 )
-from src.llm.types import LLMResponse
+from src.llm.response import LLMResponse
 from src.retrieval.vector_store import RetrievalResult, VectorStore
 from src.utils.logger import logger
 
@@ -83,7 +83,11 @@ class QueryEngine:
 
     def query(self, question: str) -> QueryResult:
         cleaned = self._validate_question(question)
-        chunks = self._vector_store.similarity_search(cleaned, TOP_K_RESULTS, MIN_SIMILARITY_SCORE)
+        try:
+            chunks = self._vector_store.similarity_search(cleaned, TOP_K_RESULTS, MIN_SIMILARITY_SCORE)
+        except Exception as exc:
+            logger.exception("Retrieval failed during query")
+            raise RuntimeError("Failed to search your uploaded notes. Check the logs for details.") from exc
 
         if not chunks:
             return QueryResult(
@@ -125,9 +129,14 @@ class QueryEngine:
             yield _NO_RESULTS_MESSAGE
             return
 
+        emitted_text = False
         try:
             llm = self._get_llm_client()
-            yield from llm.stream_ask(cleaned, chunks)
+            for token in llm.stream_ask(cleaned, chunks):
+                if token and token.strip():
+                    emitted_text = True
+                if token:
+                    yield token
         except (ValueError, RuntimeError) as exc:
             logger.error("Streaming query failed: {}", type(exc).__name__)
             yield f"\n\nError: {exc}"
@@ -135,6 +144,10 @@ class QueryEngine:
         except Exception:
             logger.exception("Unexpected error during streaming query")
             yield "\n\nError: Unable to generate a response right now. Check the logs for details."
+            return
+
+        if not emitted_text:
+            yield "Error: The language model returned an empty response. Please try again."
             return
 
         yield "\n\n---\n**Sources:**\n" + self._format_sources_text(chunks)

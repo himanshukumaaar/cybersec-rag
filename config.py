@@ -51,14 +51,19 @@ LLM_MODEL_OPENAI: str = "gpt-4o"
 ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
 OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
 
-LLM_TIMEOUT_SECONDS: float = _get_float_env("LLM_TIMEOUT_SECONDS", 60.0)
+LLM_TIMEOUT: float = _get_float_env(
+    "LLM_TIMEOUT",
+    _get_float_env("LLM_TIMEOUT_SECONDS", 60.0),
+)
+LLM_TIMEOUT_SECONDS: float = LLM_TIMEOUT
 LLM_MAX_RETRIES: int = _get_int_env("LLM_MAX_RETRIES", 3)
 MAX_QUESTION_LENGTH: int = _get_int_env("MAX_QUESTION_LENGTH", 2000)
 
 MAX_FILE_SIZE_MB: int = _get_int_env("MAX_FILE_SIZE_MB", 50)
 SUPPORTED_EXTENSIONS: list[str] = [".pdf", ".md", ".txt", ".docx"]
 
-GRADIO_HOST: str = os.getenv("GRADIO_HOST", "127.0.0.1").strip()
+WEB_UI_HOST: str = os.getenv("WEB_UI_HOST", os.getenv("GRADIO_HOST", "127.0.0.1")).strip()
+GRADIO_HOST: str = WEB_UI_HOST
 GRADIO_PORT: int = _get_int_env("GRADIO_PORT", 7860)
 WEB_UI_USERNAME: str = os.getenv("WEB_UI_USERNAME", "")
 WEB_UI_PASSWORD: str = os.getenv("WEB_UI_PASSWORD", "")
@@ -83,18 +88,22 @@ def validate_config() -> None:
         )
     if LLM_PROVIDER not in {"claude", "openai"}:
         raise ValueError(f"Unsupported LLM_PROVIDER '{LLM_PROVIDER}'. Use 'claude' or 'openai'.")
-    if LLM_TIMEOUT_SECONDS <= 0:
-        raise ValueError("LLM_TIMEOUT_SECONDS must be greater than 0")
+    if LLM_TIMEOUT <= 0:
+        raise ValueError("LLM_TIMEOUT must be greater than 0")
     if LLM_MAX_RETRIES < 0:
         raise ValueError("LLM_MAX_RETRIES must be >= 0")
     if MAX_QUESTION_LENGTH <= 0:
         raise ValueError("MAX_QUESTION_LENGTH must be greater than 0")
     if MAX_FILE_SIZE_MB <= 0:
         raise ValueError("MAX_FILE_SIZE_MB must be greater than 0")
-    if not GRADIO_HOST:
-        raise ValueError("GRADIO_HOST must not be empty")
+    if not WEB_UI_HOST:
+        raise ValueError("WEB_UI_HOST must not be empty")
     if not (1 <= GRADIO_PORT <= 65535):
         raise ValueError("GRADIO_PORT must be between 1 and 65535")
+    has_user = bool(WEB_UI_USERNAME.strip())
+    has_pass = bool(WEB_UI_PASSWORD)
+    if has_user != has_pass:
+        raise ValueError("WEB_UI_USERNAME and WEB_UI_PASSWORD must both be set together.")
 
 
 validate_config()

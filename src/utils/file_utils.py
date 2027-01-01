@@ -46,6 +46,9 @@ def _is_valid_docx_file(file_path: Path) -> bool:
 def validate_file(path: str) -> bool:
     file_path = Path(path)
 
+    if file_path.is_symlink():
+        raise ValueError(f"Symlinks are not allowed: '{file_path.name}'")
+
     if not file_path.exists():
         raise FileNotFoundError(f"File not found: {path}")
 
@@ -102,6 +105,9 @@ def list_documents(directory: str) -> list[str]:
             if _is_hidden_or_ignored(name):
                 continue
             candidate = Path(current_root) / name
+            if candidate.is_symlink():
+                logger.warning("Skipping symlink: '{}'", candidate.name)
+                continue
             if candidate.suffix.lower() not in SUPPORTED_EXTENSIONS:
                 continue
             try:
@@ -110,7 +116,7 @@ def list_documents(directory: str) -> list[str]:
                 logger.warning("Skipping unreadable entry '{}'", candidate.name)
                 continue
             if not resolved.is_relative_to(root):
-                logger.warning("Skipping symlink leaving directory: '{}'", candidate.name)
+                logger.warning("Skipping path leaving directory: '{}'", candidate.name)
                 continue
             if not resolved.is_file() or resolved in seen_resolved:
                 continue

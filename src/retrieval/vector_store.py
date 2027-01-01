@@ -1,7 +1,10 @@
 import hashlib
+import math
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import chromadb
@@ -18,6 +21,7 @@ from src.utils.logger import logger
 
 _ADD_BATCH_SIZE = 500
 _COLLECTION_MAX_LEN = 63
+_DISTANCE_TOLERANCE = 1e-6
 
 
 @dataclass
@@ -25,6 +29,37 @@ class RetrievalResult:
     text: str
     metadata: dict[str, Any]
     score: float
+
+
+def _normalize_source_path(raw: str) -> str:
+    if not raw or raw == "unknown":
+        return "unknown"
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return candidate.resolve().as_posix()
+    return os.path.normpath(raw).replace("\\", "/")
+
+
+def _validate_embedding(vector: Any) -> list[float]:
+    if not isinstance(vector, (list, tuple)) or len(vector) == 0:
+        raise ValueError("Embedding vector must be a non-empty sequence of numbers.")
+    validated: list[float] = []
+    for val in vector:
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise ValueError("Embedding vector contains an invalid non-finite value.")
+        validated.append(float(val))
+    return validated
+
+
+def _validate_distance(distance: Any) -> float:
+    if isinstance(distance, bool) or not isinstance(distance, (int, float)):
+        raise ValueError("Vector store returned a non-numeric cosine distance.")
+    value = float(distance)
+    if not math.isfinite(value):
+        raise ValueError("Vector store returned a non-finite cosine distance.")
+    if value < -_DISTANCE_TOLERANCE or value > 2.0 + _DISTANCE_TOLERANCE:
+        raise ValueError(f"Vector store returned an out-of-range cosine distance: {value}")
+    return min(2.0, max(0.0, value))
 
 
 def build_collection_name(base_name: str, model_id: str) -> str:
@@ -80,17 +115,25 @@ class VectorStore:
             return {"added": 0, "skipped": 0, "deleted": 0}
 
         grouped: dict[str, list[tuple[str, str, list[float], dict[str, Any]]]] = defaultdict(list)
+        expected_dim: int | None = None
         for chunk in chunks:
             meta = dict(chunk.metadata or {})
             source_file = str(meta.get("source_file", "unknown"))
-            source_path = str(meta.get("source_path") or source_file)
+            source_path = _normalize_source_path(str(meta.get("source_path") or source_file))
             text = chunk.get_content()
+            vector = _validate_embedding(chunk.embedding)
+            if expected_dim is None:
+                expected_dim = len(vector)
+            elif len(vector) != expected_dim:
+                raise ValueError(
+                    f"Inconsistent embedding dimensions: expected {expected_dim}, got {len(vector)}."
+                )
             content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
             meta["source_file"] = source_file
             meta["source_path"] = source_path
             meta["content_hash"] = content_hash
             chunk_id = self._make_chunk_id(text, meta)
-            grouped[source_path].append((chunk_id, text, chunk.embedding, meta))
+            grouped[source_path].append((chunk_id, text, vector, meta))
 
         total_added = 0
         total_skipped = 0
@@ -105,24 +148,35 @@ class VectorStore:
                 self._collection.get(where={"source_path": source_path}, include=[])["ids"]
             )
 
+            new_ids = [cid for cid in deduped_entries if cid not in existing_ids]
+            total_skipped += len(entries) - len(new_ids)
+            inserted_ids: list[str] = []
+
+            try:
+                for batch_start in range(0, len(new_ids), _ADD_BATCH_SIZE):
+                    batch_ids = new_ids[batch_start : batch_start + _ADD_BATCH_SIZE]
+                    batch_items = [deduped_entries[cid] for cid in batch_ids]
+                    self._collection.add(
+                        ids=[item[0] for item in batch_items],
+                        documents=[item[1] for item in batch_items],
+                        embeddings=[item[2] for item in batch_items],
+                        metadatas=[item[3] for item in batch_items],
+                    )
+                    inserted_ids.extend(batch_ids)
+            except Exception:
+                if inserted_ids:
+                    try:
+                        self._collection.delete(ids=inserted_ids)
+                    except Exception:
+                        logger.warning("Failed to roll back partial ingestion for '{}'", source_path)
+                raise
+
+            total_added += len(inserted_ids)
+
             stale_ids = list(existing_ids - incoming_ids)
             if stale_ids:
                 self._collection.delete(ids=stale_ids)
                 total_deleted += len(stale_ids)
-
-            new_ids = [cid for cid in deduped_entries if cid not in existing_ids]
-            total_skipped += len(entries) - len(new_ids)
-
-            for batch_start in range(0, len(new_ids), _ADD_BATCH_SIZE):
-                batch_ids = new_ids[batch_start : batch_start + _ADD_BATCH_SIZE]
-                batch_items = [deduped_entries[cid] for cid in batch_ids]
-                self._collection.add(
-                    ids=[item[0] for item in batch_items],
-                    documents=[item[1] for item in batch_items],
-                    embeddings=[item[2] for item in batch_items],
-                    metadatas=[item[3] for item in batch_items],
-                )
-            total_added += len(new_ids)
 
         logger.info(
             "Stored chunks — added: {}, skipped: {}, deleted stale: {}",
@@ -142,7 +196,7 @@ class VectorStore:
             logger.warning("Collection is empty")
             return []
 
-        query_embedding = self._embedder.embed_query(query_text)
+        query_embedding = _validate_embedding(self._embedder.embed_query(query_text))
 
         results = self._collection.query(
             query_embeddings=[query_embedding],
@@ -156,7 +210,8 @@ class VectorStore:
             results["metadatas"][0],
             results["distances"][0],
         ):
-            score = round(1.0 - distance, 4)
+            clean_distance = _validate_distance(distance)
+            score = round(1.0 - clean_distance, 4)
             if score >= min_score:
                 hits.append(RetrievalResult(text=doc, metadata=meta, score=score))
 
@@ -174,8 +229,9 @@ class VectorStore:
         }
 
     def delete_source(self, source_identifier: str) -> int:
+        normalized = _normalize_source_path(source_identifier)
         results = self._collection.get(
-            where={"source_path": source_identifier},
+            where={"source_path": normalized},
             include=[],
         )
         ids_to_delete = results["ids"]
@@ -229,7 +285,7 @@ class VectorStore:
             text = chunk_or_text
             meta = metadata or {}
 
-        source_key = str(meta.get("source_path") or meta.get("source_file", "unknown"))
+        source_key = _normalize_source_path(str(meta.get("source_path") or meta.get("source_file", "unknown")))
         if "page_number" in meta:
             location = f"page:{meta['page_number']}"
         elif meta.get("heading"):

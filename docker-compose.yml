@@ -9,5 +9,9 @@ services:
       - ./logs:/app/logs
     env_file:
       - .env
+    environment:
+      WEB_UI_HOST: "0.0.0.0"
+      WEB_UI_USERNAME: "${WEB_UI_USERNAME}"
+      WEB_UI_PASSWORD: "${WEB_UI_PASSWORD}"
     restart: unless-stopped
 
