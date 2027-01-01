@@ -53,7 +53,7 @@ def _validate_embedding(vector: Any) -> list[float]:
 
 def _validate_distance(distance: Any) -> float:
     if isinstance(distance, bool) or not isinstance(distance, (int, float)):
-        raise ValueError("Vector store returned a non-numeric cosine distance.")
+        raise TypeError("Vector store returned a non-numeric cosine distance.")
     value = float(distance)
     if not math.isfinite(value):
         raise ValueError("Vector store returned a non-finite cosine distance.")

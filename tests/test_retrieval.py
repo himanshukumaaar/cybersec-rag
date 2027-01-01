@@ -197,3 +197,77 @@ class TestVectorStore:
         assert stats["unique_sources"] == 2
         assert stats["collection_name"] == fresh_store.collection_name
         assert stats["db_path"]
+
+    def test_failed_update_preserves_previous_chunks(self, fresh_store) -> None:
+        from unittest.mock import patch
+
+        original = [
+            Document(
+                text="Original stable content.",
+                metadata={"source_file": "doc.md", "source_path": "notes/doc.md", "chunk_index": 0},
+                embedding=[1.0, 0.0, 0.0],
+            )
+        ]
+        fresh_store.add_documents(original)
+
+        updated = [
+            Document(
+                text="New replacement content.",
+                metadata={"source_file": "doc.md", "source_path": "notes/doc.md", "chunk_index": 0},
+                embedding=[1.0, 0.0, 0.0],
+            )
+        ]
+        with (
+            patch.object(fresh_store._collection, "add", side_effect=RuntimeError("db write failed")),
+            pytest.raises(RuntimeError, match="db write failed"),
+        ):
+            fresh_store.add_documents(updated)
+
+        hits = fresh_store.similarity_search("auth", top_k=5, min_score=-1.0)
+        assert len(hits) == 1
+        assert "Original stable content." in hits[0].text
+
+    def test_invalid_cosine_distance_is_rejected(self, fresh_store, sample_chunks) -> None:
+        from unittest.mock import patch
+
+        fresh_store.add_documents(sample_chunks)
+        for bad_distance in (float("nan"), float("inf"), -0.5, 2.5):
+            fake_result = {
+                "documents": [["doc"]],
+                "metadatas": [[{"source_file": "a.md", "source_path": "a.md"}]],
+                "distances": [[bad_distance]],
+            }
+            with (
+                patch.object(fresh_store._collection, "query", return_value=fake_result),
+                pytest.raises(ValueError, match="cosine distance"),
+            ):
+                fresh_store.similarity_search("auth", top_k=1, min_score=-1.0)
+
+    def test_add_documents_rejects_inconsistent_or_invalid_embeddings(self, fresh_store) -> None:
+        bad_chunks = [
+            Document(text="a", metadata={"source_file": "a.md", "chunk_index": 0}, embedding=[1.0, 0.0, 0.0]),
+            Document(text="b", metadata={"source_file": "a.md", "chunk_index": 1}, embedding=[1.0, 0.0]),
+        ]
+        with pytest.raises(ValueError, match="Inconsistent embedding dimensions"):
+            fresh_store.add_documents(bad_chunks)
+
+        nan_chunk = [
+            Document(text="c", metadata={"source_file": "c.md", "chunk_index": 0}, embedding=[float("nan"), 0.0, 0.0]),
+        ]
+        with pytest.raises(ValueError, match="non-finite"):
+            fresh_store.add_documents(nan_chunk)
+
+    def test_normalized_source_paths_match_for_idempotency(self, fresh_store) -> None:
+        c1 = Document(
+            text="Same content.",
+            metadata={"source_file": "notes.md", "source_path": "alpha/../alpha/notes.md", "chunk_index": 0},
+            embedding=[1.0, 0.0, 0.0],
+        )
+        c2 = Document(
+            text="Same content.",
+            metadata={"source_file": "notes.md", "source_path": "alpha/notes.md", "chunk_index": 0},
+            embedding=[1.0, 0.0, 0.0],
+        )
+        assert fresh_store.add_documents([c1]) == {"added": 1, "skipped": 0, "deleted": 0}
+        assert fresh_store.add_documents([c2]) == {"added": 0, "skipped": 1, "deleted": 0}
+

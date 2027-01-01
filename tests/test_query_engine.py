@@ -11,7 +11,7 @@ from src.llm.prompt_builder import (
     build_query_prompt,
     build_system_prompt,
 )
-from src.llm.types import LLMResponse
+from src.llm.response import LLMResponse
 from src.retrieval.vector_store import RetrievalResult
 
 
@@ -301,4 +301,109 @@ class TestWebUI:
         with patch.object(web_ui, "_get_sources_table", return_value=[]):
             demo = web_ui.build_demo()
             assert demo is not None
+
+    def test_default_web_ui_host_is_loopback(self) -> None:
+        import config
+
+        assert config.WEB_UI_HOST == "127.0.0.1"
+
+
+class TestAdditionalQueryAndClientRegressions:
+    def test_query_handles_retrieval_error(self, mock_engine) -> None:
+        mock_engine._vector_store.similarity_search.side_effect = RuntimeError("chroma offline")
+        with pytest.raises(RuntimeError, match="Failed to search your uploaded notes"):
+            mock_engine.query("How does Kerberos work?")
+
+    def test_stream_query_handles_empty_stream_without_sources(self, mock_engine) -> None:
+        mock_llm = MagicMock()
+        mock_llm.stream_ask.return_value = iter(["", "   "])
+        with patch.object(mock_engine, "_build_llm_client", return_value=mock_llm):
+            output = "".join(mock_engine.stream_query("How does Kerberos work?"))
+        assert "empty response" in output
+        assert "Sources:" not in output
+
+    def test_stream_query_handles_mid_stream_interruption_without_sources(
+        self, mock_engine
+    ) -> None:
+        def broken_stream(_q, _c):
+            yield "Partial "
+            raise RuntimeError("Claude streaming was interrupted or timed out. Please try again.")
+
+        mock_llm = MagicMock()
+        mock_llm.stream_ask.side_effect = broken_stream
+        with patch.object(mock_engine, "_build_llm_client", return_value=mock_llm):
+            output = "".join(mock_engine.stream_query("How does Kerberos work?"))
+        assert "Partial " in output
+        assert "Error:" in output
+        assert "Sources:" not in output
+
+    def test_stream_query_handles_llm_init_error(self, mock_engine) -> None:
+        with patch.object(
+            mock_engine, "_build_llm_client", side_effect=ValueError("ANTHROPIC_API_KEY is not set.")
+        ):
+            output = "".join(mock_engine.stream_query("How does Kerberos work?"))
+        assert "Error:" in output
+        assert "Sources:" not in output
+
+    def test_claude_does_not_retry_authentication_error(self, mock_retrieval_results) -> None:
+        from src.llm.claude_client import ClaudeClient
+
+        with (
+            patch("src.llm.claude_client.ANTHROPIC_API_KEY", "bad-key"),
+            patch("src.llm.claude_client.LLM_MAX_RETRIES", 3),
+            patch("src.llm.claude_client.anthropic.Anthropic") as mock_sdk,
+        ):
+            instance = mock_sdk.return_value
+            auth_err = anthropic.AuthenticationError(
+                message="invalid", response=MagicMock(status_code=401), body={}
+            )
+            instance.messages.create.side_effect = auth_err
+            client = ClaudeClient()
+            with pytest.raises(RuntimeError, match="authentication failed"):
+                client.ask("question", mock_retrieval_results)
+            assert instance.messages.create.call_count == 1
+
+    def test_openai_does_not_retry_authentication_error(self, mock_retrieval_results) -> None:
+        from src.llm.openai_client import OpenAIClient
+
+        with (
+            patch("src.llm.openai_client.OPENAI_API_KEY", "bad-key"),
+            patch("src.llm.openai_client.LLM_MAX_RETRIES", 3),
+            patch("src.llm.openai_client.openai.OpenAI") as mock_sdk,
+        ):
+            instance = mock_sdk.return_value
+            auth_err = openai.AuthenticationError(
+                message="invalid", response=MagicMock(status_code=401), body={}
+            )
+            instance.chat.completions.create.side_effect = auth_err
+            client = OpenAIClient()
+            with pytest.raises(RuntimeError, match="authentication failed"):
+                client.ask("question", mock_retrieval_results)
+            assert instance.chat.completions.create.call_count == 1
+
+    def test_validate_config_rejects_invalid_timeout_retries_and_credentials(self) -> None:
+        import config
+
+        with (
+            patch.object(config, "LLM_TIMEOUT", 0),
+            pytest.raises(ValueError, match="LLM_TIMEOUT"),
+        ):
+            config.validate_config()
+        with (
+            patch.object(config, "LLM_MAX_RETRIES", -1),
+            pytest.raises(ValueError, match="LLM_MAX_RETRIES"),
+        ):
+            config.validate_config()
+        with (
+            patch.object(config, "MAX_QUESTION_LENGTH", 0),
+            pytest.raises(ValueError, match="MAX_QUESTION_LENGTH"),
+        ):
+            config.validate_config()
+        with (
+            patch.object(config, "WEB_UI_USERNAME", "only_user"),
+            patch.object(config, "WEB_UI_PASSWORD", ""),
+            pytest.raises(ValueError, match="WEB_UI_USERNAME"),
+        ):
+            config.validate_config()
+
 

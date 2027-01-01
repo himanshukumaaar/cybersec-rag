@@ -77,11 +77,11 @@ pip install -r requirements-dev.txt
 | `OPENAI_API_KEY` | empty | API key for OpenAI LLM and/or embeddings |
 | `LLM_PROVIDER` | `claude` | Default LLM provider (`claude` or `openai`) |
 | `EMBEDDING_MODEL` | `openai` | Embedding provider (`openai` or `huggingface`) |
-| `GRADIO_HOST` | `127.0.0.1` | Host interface for the web UI |
+| `WEB_UI_HOST` | `127.0.0.1` | Host interface for the web UI (`GRADIO_HOST` also accepted) |
 | `GRADIO_PORT` | `7860` | Port for the web UI |
 | `WEB_UI_USERNAME` | empty | Login username (required with password when binding publicly) |
 | `WEB_UI_PASSWORD` | empty | Login password (required with username when binding publicly) |
-| `LLM_TIMEOUT_SECONDS` | `60` | Timeout per LLM API request |
+| `LLM_TIMEOUT` | `60` | Timeout per LLM API request (`LLM_TIMEOUT_SECONDS` also accepted) |
 | `LLM_MAX_RETRIES` | `3` | Retry count for transient LLM errors |
 | `MAX_QUESTION_LENGTH` | `2000` | Maximum allowed question length in characters |
 | `MIN_SIMILARITY_SCORE` | `0.6` | Minimum cosine similarity required to include a chunk |
@@ -189,12 +189,30 @@ The score is cosine similarity (`1 - cosine distance`). Chunks below `MIN_SIMILA
 ## Running tests and evaluation
 
 ```bash
+pip check
 ruff check .
 pytest
 EMBEDDING_MODEL=huggingface python eval/run_eval.py
 ```
 
-All 49 tests run offline without API keys or network access and cover ingestion (loaders, fenced code blocks, PDF header stripping, DOCX tables, chunk numbering and merging, file validation, embedder behavior, log redaction), retrieval (ranking, cosine scores, filtering, multi-page IDs, updates, same-filename isolation, per-model collections), query engine (lazy LLM initialization, validation, streaming error handling, prompt injection escaping, client retries/timeouts/empty responses), config validation, and web UI auth/isolation.
+All 65 tests run offline without API keys or network access and cover ingestion (loaders, fenced code blocks, PDF header stripping, DOCX tables, chunk numbering and merging, file validation, symlink rejection, embedder dimension/finite checks, log redaction), retrieval (ranking, cosine scores, invalid distance rejection, filtering, multi-page IDs, safe rollback updates, same-filename isolation, normalized absolute paths, per-model collections), query engine (lazy LLM initialization, validation, retrieval/init/streaming/empty-stream error handling, prompt injection escaping, client retries/timeouts/non-retry auth errors/empty responses), config validation, and web UI auth/isolation.
+
+`eval/run_eval.py` reports Precision@K, Recall@K, MRR, and a similarity threshold sweep against the built-in sample cybersecurity dataset (`eval/questions.jsonl`), separate from user documents.
+
+---
+
+## Security notes and limitations
+
+- Dependency audit (`pip-audit`) currently reports advisories in `chromadb==1.5.9`, `pillow==13.0.0`, and `orjson==3.13.0` with no fixed upstream releases available yet; monitor upstream updates and upgrade when patched versions ship.
+- Run `gitleaks` in CI (`.github/workflows/ci.yml`) and locally before pushing changes.
+- Re-tune `MIN_SIMILARITY_SCORE` whenever switching embedding models; thresholds are not interchangeable across models.
+- Existing ChromaDB databases created with older versions are not compatible and must be rebuilt.
+
+---
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE). Update the copyright holder notice in `LICENSE` appendix if redistributing.
 
 ---
 
@@ -211,7 +229,7 @@ cybersec-rag/
 │   │   ├── vector_store.py
 │   │   └── query_engine.py
 │   ├── llm/
-│   │   ├── types.py
+│   │   ├── response.py
 │   │   ├── claude_client.py
 │   │   ├── openai_client.py
 │   │   └── prompt_builder.py
@@ -229,6 +247,7 @@ cybersec-rag/
 │   ├── questions.jsonl
 │   └── run_eval.py
 ├── .github/workflows/ci.yml
+├── LICENSE
 ├── main.py
 ├── ingest.py
 ├── config.py

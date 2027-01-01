@@ -173,8 +173,8 @@ class TestDocumentLoader:
 
         pages = DocumentLoader().load_directory(str(tmp_path))
         source_paths = {p["source_path"] for p in pages}
-        assert "alpha/notes.md" in source_paths
-        assert "beta/notes.md" in source_paths
+        assert (tmp_path / "alpha" / "notes.md").resolve().as_posix() in source_paths
+        assert (tmp_path / "beta" / "notes.md").resolve().as_posix() in source_paths
         assert not any("unsupported" in s for s in source_paths)
 
 
@@ -388,3 +388,130 @@ class TestLogger:
         assert "sk-ant-api03-1234567890abcdef" not in redacted
         assert "mysecretvalue" not in redacted
         assert "[REDACTED]" in redacted
+
+
+def _write_test_pdf(path: Path, pages_lines: list[list[str]]) -> None:
+    objects: list[bytes] = []
+
+    def add_obj(body: bytes) -> int:
+        objects.append(body)
+        return len(objects)
+
+    catalog_id = add_obj(b"")
+    pages_id = add_obj(b"")
+    font_id = add_obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    page_ids = []
+    for lines in pages_lines:
+        stream_parts = ["BT", "/F1 12 Tf", "72 720 Td", "16 TL"]
+        for i, line in enumerate(lines):
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream_parts.append(f"({esc}) Tj" if i == 0 else f"T* ({esc}) Tj")
+        stream_parts.append("ET")
+        content = "\n".join(stream_parts).encode("latin-1")
+        content_id = add_obj(
+            f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream"
+        )
+        page_ids.append(
+            add_obj(
+                f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] "
+                f"/Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>".encode()
+            )
+        )
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[pages_id - 1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()
+    objects[catalog_id - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode()
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for idx, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out.extend(f"{idx} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode())
+    out.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n".encode()
+    )
+    path.write_bytes(bytes(out))
+
+
+class TestAdditionalIngestionRegressions:
+    def test_load_pdf_strips_repeated_headers_and_keeps_unique_lines(self, tmp_path: Path) -> None:
+        from src.ingestion.loader import DocumentLoader
+
+        pdf_path = tmp_path / "multi.pdf"
+        _write_test_pdf(
+            pdf_path,
+            [
+                ["REPEAT HEADER", "nmap -sV 10.0.0.1", "Unique page one text.", "REPEAT FOOTER"],
+                ["REPEAT HEADER", "Unique page two text.", "REPEAT FOOTER"],
+                ["REPEAT HEADER", "Unique page three text.", "REPEAT FOOTER"],
+            ],
+        )
+        pages = DocumentLoader().load_pdf(str(pdf_path))
+        assert [p["page_number"] for p in pages] == [1, 2, 3]
+        assert "REPEAT HEADER" not in pages[0]["text"]
+        assert "REPEAT FOOTER" not in pages[0]["text"]
+        assert "nmap -sV 10.0.0.1" in pages[0]["text"]
+        assert "Unique page two text." in pages[1]["text"]
+
+    def test_load_directory_uses_normalized_absolute_source_paths(self, tmp_path: Path) -> None:
+        from src.ingestion.loader import DocumentLoader
+
+        (tmp_path / "alpha").mkdir()
+        (tmp_path / "beta").mkdir()
+        f1 = tmp_path / "alpha" / "notes.md"
+        f2 = tmp_path / "beta" / "notes.md"
+        f1.write_text("# Alpha\nFirst note.", encoding="utf-8")
+        f2.write_text("# Beta\nSecond note.", encoding="utf-8")
+
+        pages = DocumentLoader().load_directory(str(tmp_path))
+        source_paths = {p["source_path"] for p in pages}
+        assert f1.resolve().as_posix() in source_paths
+        assert f2.resolve().as_posix() in source_paths
+
+    def test_validate_file_rejects_symlink_and_list_skips_symlink_dir(self, tmp_path: Path) -> None:
+        from src.utils.file_utils import list_documents, validate_file
+
+        root = tmp_path / "root"
+        outside = tmp_path / "outside"
+        root.mkdir()
+        outside.mkdir()
+        target = outside / "secret.txt"
+        target.write_text("secret", encoding="utf-8")
+        link = root / "secret_link.txt"
+        os.symlink(target, link)
+        os.symlink(outside, root / "linked_dir")
+
+        with pytest.raises(ValueError, match="Symlinks are not allowed"):
+            validate_file(str(link))
+
+        assert list_documents(str(root)) == []
+
+    def test_embedder_rejects_inconsistent_and_non_finite_vectors(self) -> None:
+        from llama_index.core import Document
+
+        from src.ingestion.embedder import Embedder, clear_model_cache
+
+        clear_model_cache()
+        fake_model = MagicMock()
+        fake_model.get_text_embedding_batch.return_value = [[1.0, 2.0], [1.0, 2.0, 3.0]]
+        with (
+            patch("src.ingestion.embedder.EMBEDDING_MODEL", "huggingface"),
+            patch.object(Embedder, "_build_embed_model", return_value=fake_model),
+            pytest.raises(RuntimeError, match="Inconsistent embedding dimensions"),
+        ):
+            Embedder().embed_chunks([Document(text="a"), Document(text="b")])
+
+        clear_model_cache()
+        fake_model.get_text_embedding.return_value = [1.0, float("nan")]
+        with (
+            patch("src.ingestion.embedder.EMBEDDING_MODEL", "huggingface"),
+            patch.object(Embedder, "_build_embed_model", return_value=fake_model),
+            pytest.raises(RuntimeError, match="non-finite"),
+        ):
+            Embedder().embed_query("test")
+        clear_model_cache()
+
