@@ -1,9 +1,15 @@
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any
 
 from llama_index.core import Document
 
-from config import LLM_PROVIDER, MAX_QUESTION_LENGTH, MIN_SIMILARITY_SCORE, TOP_K_RESULTS
+from config import (
+    LLM_PROVIDER,
+    MAX_QUESTION_LENGTH,
+    MIN_SIMILARITY_SCORE,
+    TOP_K_RESULTS,
+)
 from src.llm.types import LLMResponse
 from src.retrieval.vector_store import RetrievalResult, VectorStore
 from src.utils.logger import logger

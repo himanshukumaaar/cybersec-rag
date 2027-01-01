@@ -4,7 +4,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TaskProgressColumn,
+    TextColumn,
+)
 
 from src.utils.file_utils import list_documents, validate_file
 from src.utils.logger import logger
@@ -56,7 +62,7 @@ class DocumentLoader:
                     rel_source = Path(file_path).resolve().relative_to(root).as_posix()
                     pages = self.load_document(file_path, source_path=rel_source)
                     all_pages.extend(pages)
-                except Exception as exc:
+                except (FileNotFoundError, ValueError, RuntimeError, PermissionError, OSError) as exc:
                     logger.error("Failed to load '{}': {}", Path(file_path).name, exc)
                 finally:
                     progress.advance(task)

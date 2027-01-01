@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from llama_index.core import Document
@@ -45,7 +45,7 @@ class TextChunker:
 
         prepared_text = self._merge_small_paragraphs(text)
         heading_context = self._extract_heading_context(metadata)
-        ingested_at = datetime.now(timezone.utc).isoformat()
+        ingested_at = datetime.now(UTC).isoformat()
         source_file = metadata.get("source_file", "unknown")
         source_path = metadata.get("source_path") or source_file
 
@@ -166,9 +166,7 @@ class TextChunker:
 
         merged: list[str] = []
         for para in paragraphs:
-            if merged and len(merged[-1]) < MIN_CHUNK_CHARS:
-                merged[-1] = f"{merged[-1]}\n\n{para}"
-            elif merged and len(para) < MIN_CHUNK_CHARS:
+            if merged and len(merged[-1]) < MIN_CHUNK_CHARS or merged and len(para) < MIN_CHUNK_CHARS:
                 merged[-1] = f"{merged[-1]}\n\n{para}"
             else:
                 merged.append(para)

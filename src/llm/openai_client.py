@@ -1,9 +1,14 @@
 import time
-from typing import Iterator
+from collections.abc import Iterator
 
 import openai
 
-from config import LLM_MAX_RETRIES, LLM_MODEL_OPENAI, LLM_TIMEOUT_SECONDS, OPENAI_API_KEY
+from config import (
+    LLM_MAX_RETRIES,
+    LLM_MODEL_OPENAI,
+    LLM_TIMEOUT_SECONDS,
+    OPENAI_API_KEY,
+)
 from src.llm.prompt_builder import build_query_prompt, build_system_prompt
 from src.llm.types import LLMResponse
 from src.retrieval.vector_store import RetrievalResult
